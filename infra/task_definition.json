@@ -1,0 +1,41 @@
+{
+  "family": "ecsx-music-api-task",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/LabRole",
+  "taskRoleArn": "arn:aws:iam::<ACCOUNT_ID>:role/LabRole",
+  "containerDefinitions": [
+    {
+      "name": "ecsx-music-api",
+      "image": "<IMAGE_URI>",
+      "essential": true,
+      "portMappings": [
+        {
+          "containerPort": 80,
+          "hostPort": 80,
+          "protocol": "tcp"
+        }
+      ],
+      "environment": [
+        {"name": "AWS_REGION", "value": "<REGION>"},
+        {"name": "USERS_TABLE_NAME", "value": "login"},
+        {"name": "MUSIC_TABLE_NAME", "value": "music"},
+        {"name": "SUBSCRIPTIONS_TABLE_NAME", "value": "subscriptions"},
+        {"name": "S3_BUCKET_NAME", "value": "music-shared-private-covers-<account>-<region>"},
+        {"name": "CORS_ALLOW_ORIGINS", "value": "http://ecsx-frontend-<account>-<region>.s3-website-<region>.amazonaws.com"},
+        {"name": "FRONTEND_URL", "value": "http://ecsx-frontend-<account>-<region>.s3-website-<region>.amazonaws.com/login.html"},
+        {"name": "PORT", "value": "80"}
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/ecsx-music-api",
+          "awslogs-region": "<REGION>",
+          "awslogs-stream-prefix": "ecsx"
+        }
+      }
+    }
+  ]
+}
