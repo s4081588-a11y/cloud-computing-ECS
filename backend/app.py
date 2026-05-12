@@ -160,6 +160,18 @@ def _fetch_music_candidates(title, artist, album, year):
     if album:
         return _collect_scan_items(music_table)
 
+    if title and year:
+        try:
+            exact_title_year = _collect_query_items(
+                music_table,
+                IndexName="TitleYearIndex", # Using Local Secondary Index (LSI)
+                KeyConditionExpression=Key("title").eq(title) & Key("year").eq(year),
+            )
+            if exact_title_year:
+                return exact_title_year
+        except ClientError:
+            pass
+
     if title:
         exact_title = _collect_query_items(music_table, KeyConditionExpression=Key("title").eq(title))
         if exact_title:
@@ -169,7 +181,7 @@ def _fetch_music_candidates(title, artist, album, year):
         try:
             exact_artist_year = _collect_query_items(
                 music_table,
-                IndexName="ArtistYearIndex",
+                IndexName="ArtistYearIndex", # Using Global Secondary Index (GSI)
                 KeyConditionExpression=Key("artist").eq(artist) & Key("year").eq(year),
             )
             if exact_artist_year:
@@ -348,8 +360,56 @@ def login():
             },
         }
     )
+# --- ADDITIONAL CRUD FOR USERS TABLE ---
 
+@app.route("/api/user/<email>", methods=["GET", "PUT", "DELETE"])
+def user_crud(email):
+    email = _clean_text(email)
+    if request.method == "GET":
+        try:
+            response = users_table.get_item(Key={"email": email})
+            user = response.get("Item")
+            if not user:
+                return jsonify({"message": "User not found"}), 404
+            return jsonify({"email": user["email"], "user_name": user.get("user_name", "")}), 200
+        except ClientError as e:
+            return handle_client_error(e)
+            
+    if request.method == "PUT":
+        data = request.get_json(silent=True) or {}
+        password = _clean_text(data.get("password"))
+        user_name = _clean_text(data.get("user_name"))
+        update_expr = []
+        expr_attr_values = {}
+        if password:
+            update_expr.append("password = :p")
+            expr_attr_values[":p"] = password
+        if user_name:
+            update_expr.append("user_name = :n")
+            expr_attr_values[":n"] = user_name
+            
+        if not update_expr:
+            return jsonify({"message": "Nothing to update"}), 400
+            
+        update_expr_str = "SET " + ", ".join(update_expr)
+        try:
+            users_table.update_item(
+                Key={"email": email},
+                UpdateExpression=update_expr_str,
+                ExpressionAttributeValues=expr_attr_values
+            )
+            return jsonify({"message": "User updated successfully"}), 200
+        except ClientError as e:
+            return handle_client_error(e)
 
+    if request.method == "DELETE":
+        try:
+            users_table.delete_item(Key={"email": email})
+            return jsonify({"message": "User deleted successfully"}), 200
+        except ClientError as e:
+            return handle_client_error(e)
+
+# ---------------------------------------
 @app.route("/music", methods=["GET"])
 @app.route("/api/music", methods=["GET"])
 def search_music():
@@ -372,6 +432,67 @@ def search_music():
     result = sorted(unique.values(), key=lambda x: (x["title"].lower(), x["artist"].lower(), x["year"]))
     return jsonify(result)
 
+
+# --- ADDITIONAL CRUD FOR MUSIC TABLE ---
+
+@app.route("/api/music", methods=["POST"])
+def create_music():
+    data = request.get_json(silent=True) or {}
+    title = _clean_text(data.get("title"))
+    artist = _clean_text(data.get("artist"))
+    year = _clean_text(data.get("year"))
+    
+    if not title or not artist or not year:
+        return jsonify({"message": "title, artist, and year are required"}), 400
+        
+    try:
+        music_table.put_item(
+            Item={
+                "title": title,
+                "artist_year": f"{artist}#{year}",
+                "artist": artist,
+                "year": year,
+                "song_id": data.get("song_id", _song_id(title, artist, year)),
+                "album": _clean_text(data.get("album", "")),
+                "image_url": _clean_text(data.get("image_url", ""))
+            }
+        )
+        return jsonify({"message": "Music created successfully"}), 201
+    except ClientError as e:
+        return handle_client_error(e)
+
+@app.route("/api/music/<title>/<artist>/<year>", methods=["PUT", "DELETE"])
+def update_delete_music(title, artist, year):
+    title = _clean_text(title)
+    artist = _clean_text(artist)
+    year = _clean_text(year)
+    artist_year = f"{artist}#{year}"
+    
+    if request.method == "PUT":
+        data = request.get_json(silent=True) or {}
+        album = _clean_text(data.get("album"))
+        
+        if not album:
+            return jsonify({"message": "Nothing to update"}), 400
+            
+        try:
+            music_table.update_item(
+                Key={"title": title, "artist_year": artist_year},
+                UpdateExpression="SET album = :a",
+                ExpressionAttributeValues={":a": album}
+            )
+            return jsonify({"message": "Music updated successfully"}), 200
+        except ClientError as e:
+            return handle_client_error(e)
+            
+    if request.method == "DELETE":
+        try:
+            music_table.delete_item(Key={"title": title, "artist_year": artist_year})
+            return jsonify({"message": "Music deleted successfully"}), 200
+        except ClientError as e:
+            return handle_client_error(e)
+
+# ---------------------------------------
 
 def _load_song_by_identity(title, artist, year):
     response = music_table.get_item(Key={"title": title, "artist_year": f"{artist}#{year}"})
